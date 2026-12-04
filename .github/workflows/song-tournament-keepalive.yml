@@ -1,27 +1,24 @@
 # Keeps Song Tournament's Supabase project awake. Supabase pauses a free project that gets too
 # little database activity over a week; its docs say "a few user requests to the database each
-# day" is typically enough. So this runs every 4 hours (GitHub often starts scheduled runs hours
-# late, so leave headroom) and makes three small reads each time with the public anon key, the
-# same kind of reads a visitor's browser makes. A read every 3 days proved too sparse: the
+# day" is typically enough. So once a day this makes three small reads with the public anon key,
+# the same kind of reads a visitor's browser makes. A read every 3 days proved too sparse: the
 # project paused about a week after each restore even though every read in between succeeded.
 #
 # It lives here rather than in the app's own repo because GitHub turns off scheduled workflows
 # in public repos that go 60 days without a commit, and this repo stays active.
 #
-# If the project can't be reached (most likely paused), the run fails, so GitHub emails about
-# it, but only once per UTC day: later runs that day just warn, so a paused project doesn't
-# send an email every 4 hours. Restore it from the Supabase dashboard.
+# If the project can't be read (most likely paused), the run fails and GitHub emails about it.
+# Resume it from the Supabase dashboard.
 name: Song Tournament keep-alive
 
 on:
   schedule:
-    - cron: "17 */4 * * *"   # every 4 hours at :17 UTC
+    - cron: "17 13 * * *"   # daily at 13:17 UTC (GitHub often starts these a few hours late)
   workflow_dispatch:
   pull_request:
     paths: [.github/workflows/song-tournament-keepalive.yml]   # test changes to this file
 
-permissions:
-  actions: read   # to see whether a run already failed today
+permissions: {}
 
 jobs:
   ping:
@@ -34,7 +31,6 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SONG_TOURNAMENT_SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SONG_TOURNAMENT_SUPABASE_ANON_KEY }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           # One small read from a table. Retries cover brief network trouble, including a
           # failed address lookup, which curl doesn't retry on its own.
@@ -57,15 +53,5 @@ jobs:
             exit 0
           fi
 
-          msg="Song Tournament database could not be read ($failed of 3 reads failed). It is most likely paused: resume it at https://supabase.com/dashboard"
-          # Scheduled runs report a problem once a day; later runs that day only warn.
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            earlier=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow song-tournament-keepalive.yml \
-              --event schedule --status failure --created ">=$(date -u +%F)" --json databaseId --jq length) || earlier=0
-            if [ "${earlier:-0}" -gt 0 ]; then
-              echo "::warning::$msg (already reported today)"
-              exit 0
-            fi
-          fi
-          echo "::error::$msg"
+          echo "::error::Song Tournament database could not be read ($failed of 3 reads failed). It is most likely paused: resume it at https://supabase.com/dashboard"
           exit 1
